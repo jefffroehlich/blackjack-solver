@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blackjack Solver</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 480px; margin: 2rem auto; padding: 0 1rem; color: #222; }
+  label { display: block; margin: .8rem 0 .2rem; font-weight: 600; }
+  input[type=text] { width: 100%; padding: .5rem; font-size: 1rem; box-sizing: border-box; }
+  .rules label { display: inline-block; font-weight: normal; margin-right: 1rem; }
+  button { margin-top: 1rem; padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
+  small { color: #666; }
+  #out { margin-top: 1.5rem; white-space: pre-wrap; font-family: ui-monospace, monospace; }
+  .best { font-size: 1.4rem; font-weight: 700; color: #0a7a2f; }
+</style>
+</head>
+<body>
+<h1>Blackjack Solver</h1>
+<small>Exact composition-dependent EV, 6-deck shoe. Cards: A, 2-9, T/J/Q/K.</small>
+
+<label for="up">Dealer upcard</label>
+<input id="up" type="text" placeholder="e.g. 6">
+<label for="me">Your cards</label>
+<input id="me" type="text" placeholder="e.g. 8 8">
+<label for="seen">Other cards already seen this shoe <small>(optional)</small></label>
+<input id="seen" type="text" placeholder="e.g. K 5 A 9 9">
+
+<div class="rules">
+  <label>Dealer rule
+    <select id="h17"><option value="1">H17</option><option value="0">S17</option></select>
+  </label>
+  <label><input type="checkbox" id="das" checked> DAS</label>
+  <label><input type="checkbox" id="ls" checked> Surrender</label>
+  <label><input type="checkbox" id="peek" checked> US peek</label>
+</div>
+
+<button id="go" disabled>Loading engine…</button>
+<div id="out"></div>
+
+<script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let py;
+(async () => {
+  py = await loadPyodide();
+  py.FS.writeFile("engine.py", await (await fetch("engine.py")).text());
+  py.runPython(`
+import engine as e
+NAMES = e.ACTION_NAMES
+def advise(up, me, seen, h17, das, ls, peek):
+    up_c = e.parse_cards(up); me_c = e.parse_cards(me); seen_c = e.parse_cards(seen)
+    if len(up_c) != 1: raise ValueError("Enter exactly one dealer upcard.")
+    if len(me_c) < 2: raise ValueError("Enter at least two player cards.")
+    rules = e.Rules(hits_soft_17=h17, das=das, late_surrender=ls, us_peek=peek)
+    shoe = e.Shoe(6)
+    shoe.remove(up_c + me_c + seen_c)
+    t, _ = e.hand_total(me_c)
+    if t > 21: raise ValueError("That hand is already bust.")
+    moves = e.evaluate_moves(me_c, up_c[0], shoe, rules, False, False, 1)
+    head = e.format_hand(me_c) + " vs " + e.RANK_LABELS[up_c[0]]
+    lines = [("%-10s %+.4f" % (NAMES[c], v)) for c, v in moves]
+    return NAMES[moves[0][0]], head, "\\n".join(lines) + "\\n\\n" + shoe.status_line()
+`);
+  $("go").disabled = false; $("go").textContent = "Get best move";
+})();
+
+$("go").onclick = () => {
+  try {
+    const [best, head, rest] = py.globals.get("advise")(
+      $("up").value, $("me").value, $("seen").value,
+      $("h17").value === "1", $("das").checked, $("ls").checked, $("peek").checked
+    ).toJs();
+    $("out").innerHTML = `<div class="best">${best}</div>${head}\n\n${rest}`;
+  } catch (err) {
+    $("out").textContent = String(err.message).split("\n").filter(Boolean).pop();
+  }
+};
+</script>
+</body>
+</html>
